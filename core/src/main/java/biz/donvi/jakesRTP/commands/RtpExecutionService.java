@@ -67,7 +67,9 @@ final class RtpExecutionService {
     }
 
     private static double costOf(final RtpProfile profile, final Route route) {
-        return route == Route.MENU ? profile.configuredCost : profile.cost;
+        // Retain the legacy free fallback when loaded without Vault; honor a late provider once available.
+        return route == Route.MENU || (profile.cost == 0 && plugin.canUseEconomy())
+                ? profile.configuredCost : profile.cost;
     }
 
     void request(final Player player, final RtpProfile relSettings, final boolean confirmed,
@@ -103,7 +105,7 @@ final class RtpExecutionService {
         final boolean needsPayment = cost > 0;
         final Economy economy = needsPayment && plugin.canUseEconomy() ? plugin.getEconomy() : null;
         if (needsPayment && (economy == null || !Double.isFinite(cost))) {
-            player.sendMessage(Messages.ECON_ERROR.format(Placeholder.unparsed("error", "Economy unavailable")));
+            player.sendMessage(Messages.ECON_PROVIDER_UNAVAILABLE.format());
             return;
         }
         if (needsPayment && economy.getBalance(player) < cost) {
@@ -118,7 +120,7 @@ final class RtpExecutionService {
             final UUID requester = player.getUniqueId();
             confirmationPresenter.show(player, menu ? relSettings.displayName : relSettings.name,
                     menu && !needsPayment ? menuCost(relSettings) : economy.format(cost),
-                    confirmedPlayer -> resume(confirmedPlayer, requester, route, relSettings.name, relSettings, economy));
+                    confirmedPlayer -> resume(confirmedPlayer, requester, route, relSettings.name, relSettings, cost, economy));
             return;
         }
 
@@ -135,11 +137,12 @@ final class RtpExecutionService {
     }
 
     void select(final Player player, final UUID requesterId, final String profileName) {
-        resume(player, requesterId, Route.MENU, profileName, null, null);
+        resume(player, requesterId, Route.MENU, profileName, null, 0, null);
     }
 
     private void resume(final Player player, final UUID requesterId, final Route route,
-                        final String profileName, final RtpProfile presented, final Economy presentedEconomy) {
+                        final String profileName, final RtpProfile presented, final double presentedCost,
+                        final Economy presentedEconomy) {
         if (!player.getUniqueId().equals(requesterId) || !player.isOnline() || !plugin.isEnabled()) return;
         if (route == Route.MENU && !plugin.getConfig().getBoolean("rtp-menu.enabled", false)) return;
         if (!hasAccess(player, route)) return;
@@ -154,7 +157,7 @@ final class RtpExecutionService {
                     ? currentTeleporter.getRtpSettingsByWorldForPlayer(player)
                     : currentTeleporter.getRtpSettingsByNameForPlayer(player, profileName);
             final boolean confirmed = presented != null && currentProfile.name.equalsIgnoreCase(profileName)
-                    && costOf(currentProfile, route) <= costOf(presented, route)
+                    && costOf(currentProfile, route) <= presentedCost
                     && (costOf(currentProfile, route) <= 0 || plugin.canUseEconomy() && plugin.getEconomy() == presentedEconomy)
                     && (route != Route.MENU || currentProfile.displayName.equals(presented.displayName)
                             && currentProfile.landingWorld.equals(presented.landingWorld));
@@ -179,6 +182,7 @@ final class RtpExecutionService {
             plugin.getLogger().log(Level.SEVERE, "RTP refund failed: player=" + player.getUniqueId()
                     + ", amount=" + cost, e);
         }
+        player.sendMessage(Messages.ECON_REFUND_FAILED.format());
     }
 
     private void scheduleCooldownEndNotice(final Player player, final @NotNull RtpProfile profile) {
@@ -235,7 +239,7 @@ final class RtpExecutionService {
             private void teleport() {
                 final UUID playerId = player.getUniqueId();
                 boolean locked = false;
-                boolean charged = false;
+                EconomyResponse payment = null;
                 boolean handedOff = false;
                 try {
                     if (!hasAccess(player, route)) return;
@@ -245,7 +249,7 @@ final class RtpExecutionService {
                         return;
                     }
                     if (cost > 0 && (!plugin.canUseEconomy() || plugin.getEconomy() != economy)) {
-                        player.sendMessage(Messages.ECON_ERROR.format(Placeholder.unparsed("error", "Economy provider changed")));
+                        player.sendMessage(Messages.ECON_PROVIDER_UNAVAILABLE.format());
                         return;
                     }
                     if (cost > 0 && economy.getBalance(player) < cost) {
@@ -254,7 +258,6 @@ final class RtpExecutionService {
                     }
                     if (!plugin.getCommandTeleportsInProgress().add(playerId)) return;
                     locked = true;
-                    EconomyResponse payment = null;
                     if (cost > 0) {
                         payment = economy.withdrawPlayer(player, cost);
                         if (!payment.transactionSuccess()) {
@@ -262,7 +265,6 @@ final class RtpExecutionService {
                                     Placeholder.unparsed("error", String.valueOf(payment.errorMessage))));
                             return;
                         }
-                        charged = true;
                     }
                     final var rtpAction = new RandomTeleportAction(
                             randomTeleporter, rtpProfile, player.getLocation(), true, true,
@@ -271,14 +273,12 @@ final class RtpExecutionService {
                     final CompletableFuture<Boolean> result = rtpAction.teleportWithResult(player,
                             rtpProfile.preferSyncTpOnCommand, cost);
                     final EconomyResponse successfulPayment = payment;
-                    handedOff = true;
                     result.whenComplete((success, error) -> {
                         try {
                             if (error != null || !Boolean.TRUE.equals(success)) {
-                                if (successfulPayment != null) refund(player, economy, cost);
+                                if (successfulPayment != null) refund(player, economy, successfulPayment.amount);
                                 if (error != null) plugin.getLogger().log(Level.WARNING, "RTP failed for " + playerId, error);
-                                player.sendMessage(Messages.NP_UNEXPECTED_EXCEPTION.format(
-                                        Placeholder.unparsed("reason", "Teleport failed")));
+                                player.sendMessage(Messages.RTP_FAILED.format());
                                 return;
                             }
                             // If reload happened during the asynchronous teleport, log on the active profile too.
@@ -303,8 +303,9 @@ final class RtpExecutionService {
                             plugin.getCommandTeleportsInProgress().remove(playerId);
                         }
                     });
+                    handedOff = true;
                 } catch (final Exception e) {
-                    if (charged && !handedOff) refund(player, economy, cost);
+                    if (payment != null && payment.transactionSuccess() && !handedOff) refund(player, economy, payment.amount);
                     player.sendMessage(Messages.NP_UNEXPECTED_EXCEPTION.format(Placeholder.component("reason", JrtpBaseException.userMessage(e))));
                     plugin.getLogger().log(Level.WARNING, "RTP failed for " + playerId, e);
                 } finally {

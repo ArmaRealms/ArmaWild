@@ -66,7 +66,8 @@ balance. A price increase requires fresh consent. A lower price applies immediat
 Use `/rtp-admin reload` to refresh profiles and menu settings. Reopen `/rtp` to see the
 updated list. Disabling the menu invalidates its pending callbacks. Reload cancels scheduled warmups;
 teleports already in progress finish using the accepted price and provider. Paid menu destinations
-use the current Vault registration, including providers registered after profile load. Payment must
+use the current Vault registration, including providers registered after profile load. A changed
+provider requires fresh consent or a new request if warmup already started. Payment must
 succeed before teleport starts; failed teleports are refunded and do not consume cooldown. Changes to shortcut
 registration still require a restart. The menu leaves `/wild`, `/rtp <profile>`, explicit
 confirmation commands, shortcuts, `/forcertp`, join/death teleports and the API unchanged.

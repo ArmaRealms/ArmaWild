@@ -470,6 +470,8 @@ class CmdRtpConfirmationTest {
             when(JakesRtpPlugin.plugin.getEconomy()).thenReturn(economy);
             invoke("rtp");
             assertEquals(List.of("Mineração — 25 coins", "survival — Grátis"), destinations.stream().map(Destination::label).toList());
+            invoke("rtp", "mina");
+            assertEquals("25 coins", dialogRequests.getFirst().formattedCost());
         }
 
         @Test
@@ -662,6 +664,28 @@ class CmdRtpConfirmationTest {
         assertSame(replacement, JakesRtpPlugin.plugin.getEconomy());
         when(services.getRegistration(Economy.class)).thenReturn(null);
         assertFalse(JakesRtpPlugin.plugin.canUseEconomy());
+    }
+
+    @Test
+    void cancelledSynchronousTeleportRefundsAndDoesNotLogCooldown() throws Exception {
+        setField(profile, "warmupEnabled", false);
+        setField(profile, "preferSyncTpOnCommand", true);
+        setField(profile, "commandsToRun", new String[0]);
+        final Location destination = new Location(null, 10, 64, 10);
+        when(teleporter.getRtpLocation(eq(profile), any(Location.class), eq(true))).thenReturn(destination);
+        when(player.teleport(destination)).thenReturn(false);
+        when(economy.withdrawPlayer(player, 25.0)).thenReturn(
+                new EconomyResponse(25, 75, EconomyResponse.ResponseType.SUCCESS, null));
+        when(economy.depositPlayer(player, 25.0)).thenReturn(
+                new EconomyResponse(25, 100, EconomyResponse.ResponseType.SUCCESS, null));
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
+            invoke("rtp", "confirm");
+        }
+        verify(player).teleport(destination);
+        verify(economy).depositPlayer(player, 25.0);
+        assertEquals(-1, profile.coolDown.timeDifference(player.getName()));
+        assertTrue(JakesRtpPlugin.plugin.getCommandTeleportsInProgress().isEmpty());
     }
 
     @Test

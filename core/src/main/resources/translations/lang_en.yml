@@ -84,6 +84,9 @@ you-were-charged-x: 'You were charged <amount> and now have <balance>'
 # For when an economy error happens. This will most likely not occur.
 #   <error> - The economy error text.
 economy-error: 'An economy error occurred: <error>'
+rtp-economy-unavailable: 'The economy provider is unavailable or has changed. Try again later.'
+rtp-refund-failed: 'Your RTP refund failed. Contact the server staff.'
+rtp-failed: 'The teleport failed.'
 # For when the RTP cooldown ends for a player
 cooldown-over: 'Your RTP cooldown for "<profile>" is over.'
 # READABLE-TIME - This is a special case message. Whenever a time needs to be displayed, it will use this for
