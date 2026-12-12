@@ -9,6 +9,8 @@ import org.bukkit.entity.Player;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.logging.Level;
 
 import static biz.donvi.jakesRTP.GeneralUtil.fillPlaceholders;
 import static biz.donvi.jakesRTP.GeneralUtil.locationAsString;
@@ -90,10 +92,7 @@ public class RandomTeleportAction {
      * @throws JrtpBaseException If anything goes wrong...
      */
     public RandomTeleportAction teleportSync(final Player player) throws JrtpBaseException {
-        SafeLocationUtils.requireMainThread();
-        preTeleport(player);
-        player.teleport(landingLoc);
-        postTeleport(true);
+        teleportWithResult(player, true, rtpProfile.cost);
         return this;
     }
 
@@ -107,8 +106,7 @@ public class RandomTeleportAction {
     public RandomTeleportAction teleportSyncNonPrimaryThread(final Player player) throws JrtpBaseException {
         preTeleport(player);
         player.getServer().getScheduler().runTask(JakesRtpPlugin.plugin, () -> {
-            player.teleport(landingLoc);
-            postTeleport(true);
+            postTeleport(player.teleport(landingLoc), rtpProfile.cost);
         });
         return this;
     }
@@ -122,9 +120,26 @@ public class RandomTeleportAction {
      * @throws JrtpBaseException If anything goes wrong...
      */
     public RandomTeleportAction teleportAsync(final Player player) throws JrtpBaseException {
-        preTeleport(player);
-        player.teleportAsync(landingLoc).thenAccept(success -> postTeleport(success));
+        teleportWithResult(player, false, rtpProfile.cost);
         return this;
+    }
+
+    /** Returns the actual Paper teleport result, independently of post-teleport side effects. */
+    public CompletableFuture<Boolean> teleportWithResult(final Player player, final boolean synchronous,
+                                                         final double cost) throws JrtpBaseException {
+        if (synchronous) SafeLocationUtils.requireMainThread();
+        preTeleport(player);
+        final CompletableFuture<Boolean> result = synchronous
+                ? CompletableFuture.completedFuture(player.teleport(landingLoc))
+                : player.teleportAsync(landingLoc);
+        result.whenComplete((success, error) -> {
+            try {
+                postTeleport(error == null && Boolean.TRUE.equals(success), cost);
+            } catch (final Exception e) {
+                JakesRtpPlugin.log(Level.WARNING, "RTP post-teleport action failed", e);
+            }
+        });
+        return result;
     }
 
     /**
@@ -214,7 +229,7 @@ public class RandomTeleportAction {
      *
      * @param teleported If the teleport succeeded or not.
      */
-    private void postTeleport(final boolean teleported) {
+    private void postTeleport(final boolean teleported, final double cost) {
         completed = true;
         if (timed) timeEnd = System.currentTimeMillis();
         if (log)
@@ -226,17 +241,17 @@ public class RandomTeleportAction {
             else infoLog(
                     logMessage +
                             "Player did not teleport.");
-        rtpCount++;
         if (teleported) {
-            final PlayerRtpEvent rtpEvent = new PlayerRtpEvent(player, landingLoc.clone(), rtpProfile.cost, rtpProfile.name);
+            rtpCount++;
+            final PlayerRtpEvent rtpEvent = new PlayerRtpEvent(player, landingLoc.clone(), cost, rtpProfile.name);
             if (Bukkit.isPrimaryThread()) {
                 Bukkit.getPluginManager().callEvent(rtpEvent);
             } else {
                 Bukkit.getScheduler().runTask(JakesRtpPlugin.plugin, () -> Bukkit.getPluginManager().callEvent(rtpEvent));
             }
+            for (final String command : rtpProfile.commandsToRun)
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), fillPlaceholders(command, placeholders));
         }
-        for (final String command : rtpProfile.commandsToRun)
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), fillPlaceholders(command, placeholders));
     }
 
     static class RandomTeleportActionAlreadyUsedException extends RuntimeException {

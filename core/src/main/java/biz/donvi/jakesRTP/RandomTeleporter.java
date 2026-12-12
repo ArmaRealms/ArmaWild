@@ -13,6 +13,7 @@ import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitScheduler;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -63,6 +64,11 @@ public class RandomTeleporter {
     // The int stored is the id of the task to cancel it.
     public final Map<UUID, Integer> playersInWarmup = new HashMap<>();
     private final ArrayList<RtpProfile> rtpSettings;
+
+    public void cancelPendingWarmups(final BukkitScheduler scheduler) {
+        playersInWarmup.values().forEach(scheduler::cancelTask);
+        playersInWarmup.clear();
+    }
 
     /**
      * Creating an instance of the RandomTeleporter object is required to be able to use the command.

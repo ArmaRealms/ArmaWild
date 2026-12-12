@@ -13,6 +13,10 @@ import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.PluginManager;
+import org.bukkit.plugin.RegisteredServiceProvider;
+import org.bukkit.plugin.ServicesManager;
+import org.bukkit.plugin.ServicePriority;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +30,8 @@ import org.yaml.snakeyaml.Yaml;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -33,6 +39,9 @@ import java.util.function.Consumer;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
@@ -75,6 +84,7 @@ class CmdRtpConfirmationTest {
         config = new YamlConfiguration();
         when(JakesRtpPlugin.plugin.getConfig()).thenReturn(config);
         when(JakesRtpPlugin.plugin.getLogger()).thenReturn(Logger.getAnonymousLogger());
+        when(JakesRtpPlugin.plugin.getCommandTeleportsInProgress()).thenReturn(new HashSet<>());
         economy = mock(Economy.class);
         when(JakesRtpPlugin.plugin.canUseEconomy()).thenReturn(true);
         when(JakesRtpPlugin.plugin.getEconomy()).thenReturn(economy);
@@ -449,6 +459,36 @@ class CmdRtpConfirmationTest {
         }
 
         @Test
+        void lateProviderRegistrationMakesConfiguredPaidProfileAvailableWithoutReload() throws Exception {
+            when(JakesRtpPlugin.plugin.canUseEconomy()).thenReturn(false);
+            when(JakesRtpPlugin.plugin.getEconomy()).thenReturn(null);
+            reload();
+            invoke("rtp");
+            assertEquals(List.of("survival — Grátis"), destinations.stream().map(Destination::label).toList());
+            destinations.clear();
+            when(JakesRtpPlugin.plugin.canUseEconomy()).thenReturn(true);
+            when(JakesRtpPlugin.plugin.getEconomy()).thenReturn(economy);
+            invoke("rtp");
+            assertEquals(List.of("Mineração — 25 coins", "survival — Grátis"), destinations.stream().map(Destination::label).toList());
+        }
+
+        @Test
+        void reloadCancelsWarmupAndStaleRunnableDoesNotExecute() throws Exception {
+            selectFirst();
+            confirm();
+            final ArgumentCaptor<Runnable> task = ArgumentCaptor.forClass(Runnable.class);
+            verify(scheduler).scheduleSyncRepeatingTask(eq(JakesRtpPlugin.plugin), task.capture(), eq(2L), eq(20L));
+            final RandomTeleporter previous = teleporter;
+            previous.cancelPendingWarmups(scheduler);
+            reload();
+            task.getValue().run();
+            verify(scheduler).cancelTask(42);
+            assertTrue(previous.playersInWarmup.isEmpty());
+            assertTrue(teleporter.playersInWarmup.isEmpty());
+            verify(economy, never()).withdrawPlayer(eq(player), anyDouble());
+        }
+
+        @Test
         void hiddenAndDisabledProfilesLeaveNoOptions() throws Exception {
             when(player.hasPermission("jakesrtp.use.mina")).thenReturn(false);
             free.set("command-enabled", false);
@@ -584,14 +624,82 @@ class CmdRtpConfirmationTest {
             when(economy.format(90.0)).thenReturn("90 coins");
             when(economy.withdrawPlayer(player, 10.0)).thenReturn(
                     new EconomyResponse(10, 90, EconomyResponse.ResponseType.SUCCESS, null));
-            try (var bukkit = mockStatic(Bukkit.class); var actions = mockConstruction(RandomTeleportAction.class)) {
+            try (var bukkit = mockStatic(Bukkit.class); var actions = mockConstruction(RandomTeleportAction.class,
+                    (action, context) -> when(action.teleportWithResult(player, false, 10.0))
+                            .thenReturn(CompletableFuture.completedFuture(true)))) {
                 bukkit.when(Bukkit::getScheduler).thenReturn(scheduler);
                 confirm();
-                verify(actions.constructed().getFirst()).teleportAsync(player);
+                verify(actions.constructed().getFirst()).teleportWithResult(player, false, 10.0);
             }
             verify(economy).withdrawPlayer(player, 10.0);
             assertTrue(teleporter.getRtpSettingsByName("mina").coolDown.timeDifference(player.getName()) >= 0);
         }
+    }
+
+    @Test
+    void liveEconomyLookupObservesRegistrationRemovalAndReplacement() {
+        final Server server = mock(Server.class);
+        final PluginManager manager = mock(PluginManager.class);
+        final ServicesManager services = mock(ServicesManager.class);
+        when(JakesRtpPlugin.plugin.getServer()).thenReturn(server);
+        when(server.getPluginManager()).thenReturn(manager);
+        when(server.getServicesManager()).thenReturn(services);
+        when(manager.isPluginEnabled("Vault")).thenReturn(true);
+        when(JakesRtpPlugin.plugin.getEconomy()).thenCallRealMethod();
+        when(JakesRtpPlugin.plugin.canUseEconomy()).thenCallRealMethod();
+        assertNull(JakesRtpPlugin.plugin.getEconomy());
+        assertFalse(JakesRtpPlugin.plugin.canUseEconomy());
+        final var registration = new RegisteredServiceProvider<>(Economy.class, economy,
+                ServicePriority.Normal, JakesRtpPlugin.plugin);
+        when(economy.isEnabled()).thenReturn(true);
+        when(services.getRegistration(Economy.class)).thenReturn(registration);
+        assertSame(economy, JakesRtpPlugin.plugin.getEconomy());
+        assertTrue(JakesRtpPlugin.plugin.canUseEconomy());
+        final Economy replacement = mock(Economy.class);
+        when(replacement.isEnabled()).thenReturn(true);
+        when(services.getRegistration(Economy.class)).thenReturn(new RegisteredServiceProvider<>(Economy.class,
+                replacement, ServicePriority.Normal, JakesRtpPlugin.plugin));
+        assertSame(replacement, JakesRtpPlugin.plugin.getEconomy());
+        when(services.getRegistration(Economy.class)).thenReturn(null);
+        assertFalse(JakesRtpPlugin.plugin.canUseEconomy());
+    }
+
+    @Test
+    void rejectedWithdrawalDoesNotStartTeleportOrCooldown() throws Exception {
+        setField(profile, "warmupEnabled", false);
+        when(economy.withdrawPlayer(player, 25.0)).thenReturn(
+                new EconomyResponse(0, 100, EconomyResponse.ResponseType.FAILURE, "rejected"));
+        try (var actions = mockConstruction(RandomTeleportAction.class)) {
+            invoke("rtp", "confirm");
+            assertTrue(actions.constructed().isEmpty());
+        }
+        assertEquals(-1, profile.coolDown.timeDifference(player.getName()));
+        assertTrue(JakesRtpPlugin.plugin.getCommandTeleportsInProgress().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failedTeleportRefundsExactlyOnceWithoutCooldown(final boolean exceptional) throws Exception {
+        setField(profile, "warmupEnabled", false);
+        when(economy.withdrawPlayer(player, 25.0)).thenReturn(
+                new EconomyResponse(25, 75, EconomyResponse.ResponseType.SUCCESS, null));
+        when(economy.depositPlayer(player, 25.0)).thenReturn(
+                new EconomyResponse(25, 100, EconomyResponse.ResponseType.SUCCESS, null));
+        final CompletableFuture<Boolean> result = new CompletableFuture<>();
+        try (var actions = mockConstruction(RandomTeleportAction.class,
+                (action, context) -> when(action.teleportWithResult(player, false, 25.0)).thenReturn(result))) {
+            invoke("rtp", "confirm");
+            assertTrue(JakesRtpPlugin.plugin.getCommandTeleportsInProgress().contains(player.getUniqueId()));
+            invoke("rtp", "confirm");
+            assertEquals(1, actions.constructed().size());
+            verify(economy, never()).depositPlayer(player, 25.0);
+            if (exceptional) result.completeExceptionally(new IllegalStateException("failed"));
+            else result.complete(false);
+        }
+        verify(economy).withdrawPlayer(player, 25.0);
+        verify(economy).depositPlayer(player, 25.0);
+        assertEquals(-1, profile.coolDown.timeDifference(player.getName()));
+        assertTrue(JakesRtpPlugin.plugin.getCommandTeleportsInProgress().isEmpty());
     }
 
     @Test

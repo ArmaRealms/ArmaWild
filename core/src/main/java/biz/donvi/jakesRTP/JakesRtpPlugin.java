@@ -28,6 +28,9 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -47,8 +50,7 @@ public final class JakesRtpPlugin extends JavaPlugin implements JakesRtpAPI {
     private RandomTeleporter theRandomTeleporter = null;
     private Path toRtpSettings;
     private Path toDistSettings;
-    private Economy economy;
-    private boolean hasEconomy;
+    private final Set<UUID> commandTeleportsInProgress = new HashSet<>();
     private boolean locCache = false;
 
     public static void log(final Level level, final String msg) {
@@ -88,7 +90,6 @@ public final class JakesRtpPlugin extends JavaPlugin implements JakesRtpAPI {
 
         worldBorderPluginHook = new WorldBorderPluginHook(getServer());
 
-        hasEconomy = setupEconomy();
         loadConfigs(); // Loads the default configs if no configs are there
         loadMessageMap(); // Loads all the messages that get sent by the plugin
         loadRandomTeleporter(); // Loads the random teleporter
@@ -159,26 +160,17 @@ public final class JakesRtpPlugin extends JavaPlugin implements JakesRtpAPI {
 
     }
 
-    private boolean setupEconomy() {
-        economy = null;
-        if (getServer().getPluginManager().getPlugin("Vault") == null)
-            return false;
-        final RegisteredServiceProvider<Economy> rsp = getServer().getServicesManager().getRegistration(Economy.class);
-        if (rsp == null)
-            return false;
-        economy = rsp.getProvider();
-        return true;
-    }
-
     @SuppressWarnings("ConstantConditions")
     @Override
     public void loadRandomTeleporter() {
         this.reloadConfig();
         try {
-            theRandomTeleporter = new RandomTeleporter(this.getConfig(),
+            final RandomTeleporter replacement = new RandomTeleporter(this.getConfig(),
                     GeneralUtil.getFileConfigFromFile(toRtpSettings.toFile().listFiles()),
                     GeneralUtil.getFileConfigFromFile(toDistSettings.toFile().listFiles()));
-                getServer().getPluginManager().registerEvents(new RtpOnEvent(theRandomTeleporter), this);
+            if (theRandomTeleporter != null) theRandomTeleporter.cancelPendingWarmups(getServer().getScheduler());
+            theRandomTeleporter = replacement;
+            getServer().getPluginManager().registerEvents(new RtpOnEvent(theRandomTeleporter), this);
         } catch (final Exception e) {
             plugin.getLogger().log(Level.WARNING, "RTP Command could not be loaded!", e);
         }
@@ -284,11 +276,19 @@ public final class JakesRtpPlugin extends JavaPlugin implements JakesRtpAPI {
     }
 
     public Economy getEconomy() {
-        return economy;
+        if (!getServer().getPluginManager().isPluginEnabled("Vault")) return null;
+        final RegisteredServiceProvider<Economy> registration = getServer().getServicesManager().getRegistration(Economy.class);
+        if (registration == null) return null;
+        final Economy provider = registration.getProvider();
+        return provider.isEnabled() ? provider : null;
     }
 
     public boolean canUseEconomy() {
-        return hasEconomy;
+        return getServer().getPluginManager().isPluginEnabled("Vault") && getEconomy() != null;
+    }
+
+    public Set<UUID> getCommandTeleportsInProgress() {
+        return commandTeleportsInProgress;
     }
 
     public String getCurrentConfigVersion() {
