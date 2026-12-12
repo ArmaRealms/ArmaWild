@@ -6,14 +6,20 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.milkbowl.vault.economy.Economy;
+import net.milkbowl.vault.economy.EconomyResponse;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Server;
+import org.bukkit.World;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.yaml.snakeyaml.Yaml;
 
@@ -34,6 +40,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -47,6 +55,10 @@ class CmdRtpConfirmationTest {
     private BukkitScheduler scheduler;
     private YamlConfiguration config;
     private final List<DialogRequest> dialogRequests = new ArrayList<>();
+    private final List<Destination> destinations = new ArrayList<>();
+    private Component menuTitle;
+
+    private record Destination(String label, Consumer<Player> select) {}
 
     private record DialogRequest(Player player, String profile, String formattedCost, Consumer<Player> onConfirm) {
     }
@@ -99,6 +111,45 @@ class CmdRtpConfirmationTest {
     @AfterEach
     void tearDown() {
         JakesRtpPlugin.plugin = null;
+    }
+
+    @Test
+    void bundledConfigKeepsCurrentWorldAndPaidConfirmationByDefault() throws Exception {
+        final Map<String, Object> defaults = new Yaml().load(getClass().getResourceAsStream("/config.yml"));
+        config.createSection("rtp-menu", (Map<?, ?>) defaults.get("rtp-menu"));
+        assertEquals(false, config.get("rtp-menu.enabled"));
+        assertEquals(true, config.get("rtp-menu.confirm-free-teleports"));
+        invoke("rtp");
+        verify(teleporter).getRtpSettingsByWorldForPlayer(player);
+        assertTrue(destinations.isEmpty());
+        assertDialog();
+    }
+
+    @Test
+    void menuRequiresNamedPermissionBeforeListingDestinations() {
+        config.set("rtp-menu.enabled", true);
+        invoke("rtp");
+        verify(player).sendMessage(Messages.NP_NO_PERMISSION.format(
+                Placeholder.unparsed("permission", "jakesrtp.usebyname")));
+        verifyNoInteractions(teleporter, scheduler, economy);
+        assertTrue(dialogRequests.isEmpty());
+    }
+
+    @Test
+    void menuDoesNotInterceptWildNamedProfilesShortcutsOrExplicitConfirmation() throws Exception {
+        config.set("rtp-menu.enabled", true);
+        when(player.hasPermission("jakesrtp.usebyname")).thenReturn(true);
+        setField(profile, "cost", 0.0);
+        invoke("wild");
+        assertWarmupStarted();
+        teleporter.playersInWarmup.clear();
+        invoke("rtp", "survival");
+        assertEquals(42, teleporter.playersInWarmup.remove(player.getUniqueId()));
+        invokeShortcut("survival", "survival");
+        assertEquals(42, teleporter.playersInWarmup.remove(player.getUniqueId()));
+        invoke("rtp", "confirm");
+        assertEquals(42, teleporter.playersInWarmup.get(player.getUniqueId()));
+        assertTrue(dialogRequests.isEmpty());
     }
 
     @Test
@@ -254,6 +305,15 @@ class CmdRtpConfirmationTest {
     private CmdRtp command() {
         return new CmdRtp(teleporter) {
             @Override
+            protected void showMenuDialog(final Player player, final Component title, final List<MenuOption> options) {
+                menuTitle = title;
+                for (final MenuOption option : options) {
+                    destinations.add(new Destination(PlainTextComponentSerializer.plainText().serialize(option.label()),
+                            option.onSelect()));
+                }
+            }
+
+            @Override
             protected void showConfirmationDialog(final Player player, final String profile,
                                                   final String formattedCost, final Consumer<Player> onConfirm) {
                 dialogRequests.add(new DialogRequest(player, profile, formattedCost, onConfirm));
@@ -281,6 +341,257 @@ class CmdRtpConfirmationTest {
         assertEquals("25 coins", dialogRequests.getFirst().formattedCost());
         verify(player, never()).showDialog(any(Dialog.class));
         verify(player, never()).sendMessage(any(Component.class));
+    }
+
+    @Nested
+    class Menu {
+        private final YamlConfiguration paid = new YamlConfiguration();
+        private final YamlConfiguration free = new YamlConfiguration();
+        private final WorldBorderPluginHook previousHook = JakesRtpPlugin.worldBorderPluginHook;
+
+        @BeforeEach
+        void prepareProfiles() throws Exception {
+            config.set("rtp-menu.enabled", true);
+            when(player.hasPermission("jakesrtp.usebyname")).thenReturn(true);
+            when(player.hasPermission("jakesrtp.use.mina")).thenReturn(true);
+            when(economy.isEnabled()).thenReturn(true);
+            Messages.setMap(new Yaml().load(getClass().getResourceAsStream("/translations/lang_pt.yml")));
+            final Server server = player.getServer();
+            when(JakesRtpPlugin.plugin.getServer()).thenReturn(server);
+            final World world = mock(World.class);
+            final World nether = mock(World.class);
+            when(world.getName()).thenReturn("world");
+            when(nether.getName()).thenReturn("nether");
+            when(server.getWorld("world")).thenReturn(world);
+            when(server.getWorld("nether")).thenReturn(nether);
+            when(server.getWorlds()).thenReturn(List.of(world, nether));
+            when(player.getWorld()).thenReturn(world);
+            JakesRtpPlugin.worldBorderPluginHook = mock(WorldBorderPluginHook.class);
+            final DistributionSettings distribution = new DistributionSettings(
+                    new DistributionShape.Rectangle(100, 100), 0, 0);
+            when(JakesRtpPlugin.worldBorderPluginHook.generateDistributions()).thenReturn(Map.of(
+                    "world-border_world", distribution, "world-border_nether", distribution));
+            for (final YamlConfiguration settings : List.of(paid, free)) {
+                settings.set("enabled", true);
+                settings.set("distribution", "world-border");
+                settings.set("landing-world", "world");
+                settings.set("call-from-worlds", List.of("world", "nether"));
+                settings.set("warmup.time", 5);
+            }
+            paid.set("landing-world", "nether");
+            paid.set("require-explicit-permission", true);
+            paid.set("display-name", "Mineração");
+            paid.set("cost", 25.0);
+            reload();
+        }
+
+        @AfterEach
+        void restoreHook() {
+            JakesRtpPlugin.worldBorderPluginHook = previousHook;
+        }
+
+        private void reload() throws Exception {
+            try (var logging = mockStatic(JakesRtpPlugin.class)) {
+                teleporter = new RandomTeleporter(config, List.of(
+                        new GeneralUtil.Pair<>("mina", paid), new GeneralUtil.Pair<>("survival", free)), List.of());
+            }
+            when(JakesRtpPlugin.plugin.getRandomTeleporter()).thenReturn(teleporter);
+        }
+
+        private void selectFirst() {
+            invoke("rtp");
+            destinations.getFirst().select().accept(player);
+        }
+
+        private void confirm() {
+            dialogRequests.getLast().onConfirm().accept(player);
+        }
+
+        private void assertIdle() {
+            assertTrue(teleporter.playersInWarmup.isEmpty());
+            for (final RtpProfile loaded : teleporter.getRtpSettings())
+                assertEquals(-1, loaded.coolDown.timeDifference(player.getName()));
+            verifyNoInteractions(scheduler);
+            verify(economy, never()).withdrawPlayer(eq(player), anyDouble());
+        }
+
+        @Test
+        void oneButtonPerProfileAndClosingEitherDialogDoesNothing() {
+            config.set("rtp-menu.title", "<gold>Destinos");
+            invoke("rtp");
+            assertEquals("Destinos", PlainTextComponentSerializer.plainText().serialize(menuTitle));
+            assertEquals(List.of("Mineração — 25 coins", "survival — Grátis"),
+                    destinations.stream().map(Destination::label).toList());
+            assertTrue(dialogRequests.isEmpty());
+            assertIdle();
+            destinations.getFirst().select().accept(player);
+            assertEquals("Mineração", dialogRequests.getFirst().profile());
+            assertEquals("25 coins", dialogRequests.getFirst().formattedCost());
+            assertIdle();
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void freeSelectionRespectsConfirmationSettingWithoutVault(final boolean prompt) throws Exception {
+            when(JakesRtpPlugin.plugin.canUseEconomy()).thenReturn(false);
+            when(JakesRtpPlugin.plugin.getEconomy()).thenReturn(null);
+            if (!prompt) config.set("rtp-menu.confirm-free-teleports", false);
+            reload();
+            selectFirst();
+            assertEquals(List.of("survival — Grátis"), destinations.stream().map(Destination::label).toList());
+            if (prompt) {
+                assertEquals("Grátis", dialogRequests.getFirst().formattedCost());
+                assertIdle();
+                confirm();
+            } else assertTrue(dialogRequests.isEmpty());
+            assertWarmupStarted();
+            verifyNoInteractions(economy);
+        }
+
+        @Test
+        void hiddenAndDisabledProfilesLeaveNoOptions() throws Exception {
+            when(player.hasPermission("jakesrtp.use.mina")).thenReturn(false);
+            free.set("command-enabled", false);
+            reload();
+            invoke("rtp");
+            assertTrue(destinations.isEmpty());
+            verify(player).sendMessage(Messages.MENU_EMPTY.format());
+            assertIdle();
+        }
+
+        @Test
+        void reopeningMenuAfterReloadUsesCurrentPricesAndVisibleProfiles() throws Exception {
+            invoke("rtp");
+            destinations.clear();
+            free.set("enabled", false);
+            paid.set("display-name", "Recursos");
+            paid.set("cost", 0.0);
+            reload();
+            invoke("rtp");
+            assertEquals(List.of("Recursos — Grátis"), destinations.stream().map(Destination::label).toList());
+            assertIdle();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"jakesrtp.use", "jakesrtp.usebyname", "jakesrtp.use.mina"})
+        void bothCallbacksRecheckPermissions(final String permission) {
+            selectFirst();
+            invoke("rtp");
+            when(player.hasPermission(permission)).thenReturn(false);
+            destinations.get(2).select().accept(player);
+            assertEquals(1, dialogRequests.size());
+            confirm();
+            assertIdle();
+        }
+
+        @Test
+        void callbacksRejectOtherPlayersAndDisabledMenu() {
+            invoke("rtp");
+            final Player other = mock(Player.class);
+            when(other.getUniqueId()).thenReturn(UUID.randomUUID());
+            destinations.getFirst().select().accept(other);
+            assertTrue(dialogRequests.isEmpty());
+            destinations.getFirst().select().accept(player);
+            config.set("rtp-menu.enabled", false);
+            confirm();
+            assertIdle();
+        }
+
+        @Test
+        void reloadUpdatesSelectionAndHigherPriceRequiresFreshConsent() throws Exception {
+            config.set("rtp-menu.confirm-free-teleports", false);
+            invoke("rtp");
+            paid.set("display-name", "Recursos");
+            paid.set("cost", 40.0);
+            when(economy.format(40.0)).thenReturn("40 coins");
+            reload();
+            destinations.getFirst().select().accept(player);
+            assertEquals("Recursos", dialogRequests.getFirst().profile());
+            assertEquals("40 coins", dialogRequests.getFirst().formattedCost());
+            paid.set("cost", 50.0);
+            when(economy.format(50.0)).thenReturn("50 coins");
+            reload();
+            confirm();
+            assertEquals(2, dialogRequests.size());
+            assertEquals("50 coins", dialogRequests.getLast().formattedCost());
+            assertIdle();
+            confirm();
+            assertWarmupStarted();
+        }
+
+        @Test
+        void destinationChangeRequiresNewConsentAndRemovedProfileCannotBeConfirmed() throws Exception {
+            selectFirst();
+            paid.set("landing-world", "world");
+            reload();
+            confirm();
+            assertEquals(2, dialogRequests.size());
+            paid.set("enabled", false);
+            reload();
+            confirm();
+            assertIdle();
+        }
+
+        @Test
+        void balanceIsCheckedAgainBeforeWarmup() {
+            selectFirst();
+            when(economy.getBalance(player)).thenReturn(0.0);
+            when(economy.format(0.0)).thenReturn("0 coins");
+            confirm();
+            verify(player).sendMessage(Messages.ECON_NOT_ENOUGH_MONEY.format(
+                    Placeholder.unparsed("cost", "25 coins"), Placeholder.unparsed("balance", "0 coins")));
+            assertIdle();
+        }
+
+        @Test
+        void providerLossAfterSelectionCannotTurnPaidTeleportIntoFreeTeleport() throws Exception {
+            selectFirst();
+            when(JakesRtpPlugin.plugin.canUseEconomy()).thenReturn(false);
+            when(JakesRtpPlugin.plugin.getEconomy()).thenReturn(null);
+            reload();
+            confirm();
+            assertIdle();
+        }
+
+        @Test
+        void anotherWarmupStartedBeforeConfirmationBlocksTheRequest() {
+            selectFirst();
+            teleporter.playersInWarmup.put(player.getUniqueId(), 99);
+            confirm();
+            verify(player).sendMessage(Messages.WARMUP_RTP_ALREADY_CALLED.format());
+            assertEquals(99, teleporter.playersInWarmup.get(player.getUniqueId()));
+            verifyNoInteractions(scheduler);
+            verify(economy, never()).withdrawPlayer(eq(player), anyDouble());
+        }
+
+        @Test
+        void confirmationRespectsNewCooldown() throws Exception {
+            selectFirst();
+            teleporter.getRtpSettingsByName("mina").coolDown.log(player.getName());
+            confirm();
+            verifyNoInteractions(scheduler);
+            verify(economy, never()).withdrawPlayer(eq(player), anyDouble());
+        }
+
+        @Test
+        void lowerPriceIsChargedOnlyAfterAcceptanceUsingCurrentWarmupSettings() throws Exception {
+            selectFirst();
+            assertIdle();
+            paid.set("cost", 10.0);
+            paid.set("warmup.time", 0);
+            reload();
+            when(economy.format(10.0)).thenReturn("10 coins");
+            when(economy.format(90.0)).thenReturn("90 coins");
+            when(economy.withdrawPlayer(player, 10.0)).thenReturn(
+                    new EconomyResponse(10, 90, EconomyResponse.ResponseType.SUCCESS, null));
+            try (var bukkit = mockStatic(Bukkit.class); var actions = mockConstruction(RandomTeleportAction.class)) {
+                bukkit.when(Bukkit::getScheduler).thenReturn(scheduler);
+                confirm();
+                verify(actions.constructed().getFirst()).teleportAsync(player);
+            }
+            verify(economy).withdrawPlayer(player, 10.0);
+            assertTrue(teleporter.getRtpSettingsByName("mina").coolDown.timeDifference(player.getName()) >= 0);
+        }
     }
 
     @Test

@@ -5,6 +5,7 @@ import biz.donvi.jakesRTP.exception.JrtpBaseException;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.entity.Player;
 
 import java.text.MessageFormat;
 import java.util.ArrayList;
@@ -57,6 +58,7 @@ public class RtpProfile {
 
     /* All settings below are read directly from the config */
     public final String name;
+    public final String displayName;
     public final boolean commandEnabled;
     public final boolean requireExplicitPermission;
     public final float priority;
@@ -75,6 +77,7 @@ public class RtpProfile {
     public final boolean preferSyncTpOnCommand;
     public final LocCheckProfiles checkProfile;
     public final String[] commandsToRun;
+    public final double configuredCost;
     public final double cost; // Will be 0 if we can't use economy
     /* except these */
     public final boolean warmupEnabled; // Just for convenience (it is mostly redundant)
@@ -94,6 +97,8 @@ public class RtpProfile {
             final RtpProfile defaults
     ) throws JrtpBaseException {
         this.name = name;
+        final String label = config.getString("display-name", "").trim();
+        displayName = label.isEmpty() ? name : label;
         final String nameInLog = "[" + this.name + "] ";
         infoLog("Loading rtpSettings...");
 
@@ -162,7 +167,8 @@ public class RtpProfile {
         for (final String s : infoStringsWarmup(false)) infoLog(nameInLog + s);
 
         // Cost
-        cost = plugin.canUseEconomy() ? config.getDouble("cost", defaults.cost) : 0;
+        configuredCost = config.getDouble("cost", defaults.configuredCost);
+        cost = plugin.canUseEconomy() ? configuredCost : 0;
         infoLog(nameInLog + infoStringCost(false));
 
         // Bounds
@@ -222,6 +228,7 @@ public class RtpProfile {
             final double cost
     ) {
         this.name = name;
+        this.displayName = name;
         this.commandEnabled = commandEnabled;
         this.requireExplicitPermission = requireExplicitPermission;
         this.priority = priority;
@@ -241,6 +248,7 @@ public class RtpProfile {
         this.preferSyncTpOnCommand = preferSyncTpOnCommand;
         this.checkProfile = checkProfile;
         this.commandsToRun = commandsToRun;
+        this.configuredCost = cost;
         this.cost = cost;
         warmupEnabled = warmup > 0;
         canUseLocQueue = distribution != null &&
@@ -300,6 +308,10 @@ public class RtpProfile {
 
     public String getQueueSizesAsString() {
         return landingWorld.getName() + " [" + locationQueue.size() + "] ";
+    }
+
+    public boolean isCommandAvailableTo(final Player player) {
+        return commandEnabled && (!requireExplicitPermission || player.hasPermission(EXPLICIT_PERM_PREFIX + name));
     }
 
     public String infoStringCommandEnabled(final boolean mcFormat) {

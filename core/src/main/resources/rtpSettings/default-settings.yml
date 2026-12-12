@@ -9,6 +9,10 @@
 # For finer control, enable or disable command-enabled and require-explicit-permission.
 enabled: true
 
+# Optional plain text label for the /rtp menu and its confirmation.
+# Defaults to this file's name without .yml, even when using load-from.
+# display-name: 'Survival'
+
 # Can a player use this config with `/rtp`?
 # Set to false if you plan on having this config exclusively for rtp-on-first-join, rtp-on-death, or through the
 #   `forcertp` command (the `forcertp` command is what you would use for portals).

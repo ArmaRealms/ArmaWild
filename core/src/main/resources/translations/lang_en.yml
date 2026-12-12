@@ -59,6 +59,9 @@ rtp-called-while-in-warmup: 'You are already waiting on an RTP warmup!'
 #   <cost> - The cost
 #   <balance> - The player's balance
 not-enough-money: 'You do not have enough money for this. Cost: <cost>. Balance: <balance>.'
+rtp-menu-empty: 'No RTP destinations are available.'
+rtp-menu-free: 'Free'
+
 # Paid RTP confirmation. Uses MiniMessage, like all other messages.
 # <cost>: formatted cost; <profile>: selected profile; <command>: full confirmation command.
 # <confirm>...</confirm>: clickable text that runs <command>, preserving the alias and profile.

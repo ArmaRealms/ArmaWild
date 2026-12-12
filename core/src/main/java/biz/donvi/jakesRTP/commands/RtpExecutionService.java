@@ -7,6 +7,7 @@ import biz.donvi.jakesRTP.RtpProfile;
 import biz.donvi.jakesRTP.exception.JrtpBaseException;
 import biz.donvi.jakesRTP.exception.NotPermittedException;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.milkbowl.vault.economy.EconomyResponse;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -23,6 +24,8 @@ import static biz.donvi.jakesRTP.JakesRtpPlugin.plugin;
 
 /** Validates and executes RTP requests independently of command dispatch. */
 final class RtpExecutionService {
+    enum Route { WORLD, NAMED, SHORTCUT, MENU }
+
     @FunctionalInterface
     interface ConfirmationPresenter {
         void show(Player player, String profile, String cost, Consumer<Player> onConfirm);
@@ -37,8 +40,36 @@ final class RtpExecutionService {
         this.confirmationPresenter = confirmationPresenter;
     }
 
+    static boolean hasAccess(final Player player, final Route route) {
+        if (!player.hasPermission("jakesrtp.use")) {
+            player.sendMessage(Messages.NP_NO_PERMISSION.format(Placeholder.unparsed("permission", "jakesrtp.use")));
+            return false;
+        }
+        if ((route == Route.NAMED || route == Route.MENU) && !player.hasPermission("jakesrtp.usebyname")) {
+            player.sendMessage(Messages.NP_NO_PERMISSION.format(Placeholder.unparsed("permission", "jakesrtp.usebyname")));
+            return false;
+        }
+        return true;
+    }
+
+    static boolean availableInMenu(final RtpProfile profile) {
+        // Legacy profiles have an effective cost of zero when loaded without Vault.
+        if (profile.configuredCost == 0 && profile.cost == 0) return true;
+        return profile.cost > 0 && Double.isFinite(profile.cost) && plugin.canUseEconomy()
+                && plugin.getEconomy() != null && plugin.getEconomy().isEnabled();
+    }
+
+    static String menuCost(final RtpProfile profile) {
+        return profile.cost > 0 ? plugin.getEconomy().format(profile.cost)
+                : PlainTextComponentSerializer.plainText().serialize(Messages.MENU_FREE.format());
+    }
+
     void request(final Player player, final RtpProfile relSettings, final boolean confirmed,
-             final boolean requiresNamedPermission, final boolean resolveByWorld) throws JrtpBaseException {
+                 final Route route) throws JrtpBaseException {
+        if (route == Route.MENU && !availableInMenu(relSettings)) {
+            player.sendMessage(Messages.MENU_EMPTY.format());
+            return;
+        }
         // Cooldown check with bypass permission
         final boolean bypassCooldown = player.hasPermission("jakesrtp.nocooldown")
                 || player.hasPermission("jakesrtp.nocooldown." + relSettings.name.toLowerCase());
@@ -69,16 +100,17 @@ final class RtpExecutionService {
             return;
         }
 
-        if (needsPayment && !confirmed) {
-            confirmationPresenter.show(player, relSettings.name,
-                    plugin.getEconomy().format(relSettings.cost),
-                    confirmedPlayer -> confirm(confirmedPlayer, player.getUniqueId(),
-                            relSettings.name, requiresNamedPermission, resolveByWorld, relSettings.cost));
+        final boolean menu = route == Route.MENU;
+        if (!confirmed && (needsPayment || menu && plugin.getConfig().getBoolean("rtp-menu.confirm-free-teleports", true))) {
+            final UUID requester = player.getUniqueId();
+            confirmationPresenter.show(player, menu ? relSettings.displayName : relSettings.name,
+                    menu ? menuCost(relSettings) : plugin.getEconomy().format(relSettings.cost),
+                    confirmedPlayer -> resume(confirmedPlayer, requester, route, relSettings.name, relSettings));
             return;
         }
 
         // All checks passed: execute teleport (immediately or schedule warmup)
-        final Runnable execRtp = makeRunnable(player, relSettings, warmup);
+        final Runnable execRtp = makeRunnable(player, relSettings, warmup, menu);
         if (warmup) {
             final int taskID = player.getServer().getScheduler()
                     .scheduleSyncRepeatingTask(plugin, execRtp, 2, 20);
@@ -89,19 +121,15 @@ final class RtpExecutionService {
         }
     }
 
-    private void confirm(final Player player, final UUID requesterId, final String profileName,
-                         final boolean requiresNamedPermission, final boolean resolveByWorld, final double presentedCost) {
+    void select(final Player player, final UUID requesterId, final String profileName) {
+        resume(player, requesterId, Route.MENU, profileName, null);
+    }
+
+    private void resume(final Player player, final UUID requesterId, final Route route,
+                        final String profileName, final RtpProfile presented) {
         if (!player.getUniqueId().equals(requesterId) || !player.isOnline() || !plugin.isEnabled()) return;
-        if (!player.hasPermission("jakesrtp.use")) {
-            player.sendMessage(Messages.NP_NO_PERMISSION.format(
-                    Placeholder.unparsed("permission", "jakesrtp.use")));
-            return;
-        }
-        if (requiresNamedPermission && !player.hasPermission("jakesrtp.usebyname")) {
-            player.sendMessage(Messages.NP_NO_PERMISSION.format(
-                    Placeholder.unparsed("permission", "jakesrtp.usebyname")));
-            return;
-        }
+        if (route == Route.MENU && !plugin.getConfig().getBoolean("rtp-menu.enabled", false)) return;
+        if (!hasAccess(player, route)) return;
         try {
             // A callback must resolve the profile again: permissions, cost and other settings can change.
             final RandomTeleporter currentTeleporter = plugin.getRandomTeleporter();
@@ -109,13 +137,15 @@ final class RtpExecutionService {
                 player.sendMessage(Messages.NP_R_NOT_ENABLED.format(Placeholder.unparsed("code", "~ECP")));
                 return;
             }
-            final RtpProfile currentProfile = resolveByWorld
+            final RtpProfile currentProfile = route == Route.WORLD
                     ? currentTeleporter.getRtpSettingsByWorldForPlayer(player)
                     : currentTeleporter.getRtpSettingsByNameForPlayer(player, profileName);
-            final boolean confirmationChanged = !currentProfile.name.equalsIgnoreCase(profileName)
-                    || plugin.canUseEconomy() && currentProfile.cost > presentedCost;
+            final boolean confirmed = presented != null && currentProfile.name.equalsIgnoreCase(profileName)
+                    && (!plugin.canUseEconomy() || currentProfile.cost <= presented.cost)
+                    && (route != Route.MENU || currentProfile.displayName.equals(presented.displayName)
+                            && currentProfile.landingWorld.equals(presented.landingWorld));
             new RtpExecutionService(currentTeleporter, confirmationPresenter)
-                    .request(player, currentProfile, !confirmationChanged, requiresNamedPermission, resolveByWorld);
+                    .request(player, currentProfile, confirmed, route);
         } catch (final NotPermittedException npe) {
             player.sendMessage(Messages.NP_GENERIC.format(
                     Placeholder.component("reason", JrtpBaseException.userMessage(npe))));
@@ -134,8 +164,9 @@ final class RtpExecutionService {
         }, profile.coolDown.getCoolDownTimeInTicks());
     }
 
-    @Contract(value = "_, _, _ -> new", pure = true)
-    private @NotNull Runnable makeRunnable(final @NotNull Player player, final RtpProfile rtpProfile, final boolean calculatedWarmup) {
+    @Contract(value = "_, _, _, _ -> new", pure = true)
+    private @NotNull Runnable makeRunnable(final @NotNull Player player, final RtpProfile rtpProfile,
+                                           final boolean calculatedWarmup, final boolean menu) {
         return new Runnable() {
             private final BukkitScheduler scheduler = player.getServer().getScheduler();
             private final Location startLoc = player.getLocation().clone();
@@ -173,6 +204,10 @@ final class RtpExecutionService {
 
             private void teleport() {
                 try {
+                    if (menu && !availableInMenu(rtpProfile)) {
+                        player.sendMessage(Messages.MENU_EMPTY.format());
+                        return;
+                    }
                     if (rtpProfile.cost > 0 && plugin.getEconomy().getBalance(player) < rtpProfile.cost) {
                         player.sendMessage(Messages.ECON_NO_LONGER_ENOUGH_MONEY.format());
                         return;

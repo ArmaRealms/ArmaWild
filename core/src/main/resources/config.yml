@@ -8,6 +8,16 @@
 # Old configs may not run correctly. Please don't edit config-version.
 config-version: 2.0
 
+#### rtp-menu
+# Armageddon (default): /rtp uses the current world. ReisCraft: enable the Paper destination menu.
+# Only affects /rtp without arguments. Grant jakesrtp.use and jakesrtp.usebyname to menu users.
+# Options come from rtpSettings/*.yml (display-name, cost and profile permissions).
+# The title supports MiniMessage. Paid destinations always require confirmation.
+rtp-menu:
+  enabled: false
+  title: '<dark_gray>Selecione um mundo'
+  confirm-free-teleports: true
+
 #### rtp-confirmation
 # Paid RTP commands show a native confirmation dialog before starting the warmup or teleport.
 # Usage: /rtp confirm or /rtp <profile> confirm (also works with /wild).

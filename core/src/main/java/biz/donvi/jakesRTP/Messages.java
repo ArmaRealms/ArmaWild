@@ -27,6 +27,8 @@ public enum Messages {
     WARMUP_TELEPORTING_IN_X("teleporting-in-x-seconds"),
     WARMUP_CANCEL_BECAUSE_MOVE("moved-during-warmup"),
     WARMUP_RTP_ALREADY_CALLED("rtp-called-while-in-warmup"),
+    MENU_EMPTY("rtp-menu-empty"),
+    MENU_FREE("rtp-menu-free"),
     ECON_NOT_ENOUGH_MONEY("not-enough-money"),
     ECON_CONFIRM_RTP("confirm-paid-rtp"),
     ECON_CONFIRM_DIALOG_TITLE("confirm-rtp-dialog-title"),

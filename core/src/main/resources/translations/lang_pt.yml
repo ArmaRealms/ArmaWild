@@ -35,6 +35,9 @@ teleporting-in-x-seconds: 'Teleportando em <seconds> segundos...'
 moved-during-warmup: 'Você se moveu. RTP cancelado.'
 rtp-called-while-in-warmup: 'Você já está aguardando um RTP!'
 
+rtp-menu-empty: 'Nenhum destino de RTP disponível.'
+rtp-menu-free: 'Grátis'
+
 # <cost>: custo formatado pela economia; <balance>: saldo do jogador.
 not-enough-money: 'Você não tem saldo suficiente. Custo: <cost>. Saldo: <balance>.'
 # <cost>: custo; <profile>: perfil; <command>: comando completo de confirmação.
