@@ -13,6 +13,7 @@ import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitScheduler;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -63,6 +64,11 @@ public class RandomTeleporter {
     // The int stored is the id of the task to cancel it.
     public final Map<UUID, Integer> playersInWarmup = new HashMap<>();
     private final ArrayList<RtpProfile> rtpSettings;
+
+    public void cancelPendingWarmups(final BukkitScheduler scheduler) {
+        playersInWarmup.values().forEach(scheduler::cancelTask);
+        playersInWarmup.clear();
+    }
 
     /**
      * Creating an instance of the RandomTeleporter object is required to be able to use the command.
@@ -203,10 +209,7 @@ public class RandomTeleporter {
     public ArrayList<String> getRtpSettingsNamesForPlayer(final Player player) {
         final ArrayList<String> rtpSettings = new ArrayList<>();
         for (final RtpProfile rtpSetting : this.rtpSettings)
-            if (rtpSetting.commandEnabled && (
-                    !rtpSetting.requireExplicitPermission ||
-                            player.hasPermission(EXPLICIT_PERM_PREFIX + rtpSetting.name))
-            ) rtpSettings.add(rtpSetting.name);
+            if (rtpSetting.isCommandAvailableTo(player)) rtpSettings.add(rtpSetting.name);
         return rtpSettings;
     }
 
@@ -262,12 +265,8 @@ public class RandomTeleporter {
             for (final World settingWorld : settings.callFromWorlds)
                 //First, the world must be in the settings to become a candidate
                 if (playerWorld.equals(settingWorld) &&
-                        //Then we check if the settings are usable from the command
-                        settings.commandEnabled &&
-                        //Then we check the priority
                         (finSettings == null || finSettings.priority < settings.priority) &&
-                        //Then we check if we require explicit perms
-                        (!settings.requireExplicitPermission || player.hasPermission(EXPLICIT_PERM_PREFIX + settings.name))
+                        settings.isCommandAvailableTo(player)
                 ) {
                     finSettings = settings;
                     break;
@@ -291,12 +290,7 @@ public class RandomTeleporter {
     public RtpProfile getRtpSettingsByNameForPlayer(final Player player, final String name)
             throws NotPermittedException {
         for (final RtpProfile settings : rtpSettings)
-            // First check if this settings can be called by a player command
-            if (settings.commandEnabled &&
-                    // Then we need the names to match
-                    settings.name.equalsIgnoreCase(name) &&
-                    //Then we check if we require explicit perms
-                    (!settings.requireExplicitPermission || player.hasPermission(EXPLICIT_PERM_PREFIX + settings.name)))
+            if (settings.name.equalsIgnoreCase(name) && settings.isCommandAvailableTo(player))
                 // Note: We never check priority because the name must be unique
                 return settings;
         throw new NotPermittedException(Messages.NP_R_NO_RTPSETTINGS_NAME_FOR_PLAYER.format(Placeholder.unparsed("profile", name)));

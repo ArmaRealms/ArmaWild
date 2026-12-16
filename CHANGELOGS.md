@@ -7,6 +7,7 @@ Este histórico parte da versão **0.15.0**. As seções com data correspondem a
 ## [Não lançado] — 2.0.0
 
 ### Adicionado
+- Menu opcional de destinos do Paper para `/rtp` sem argumentos no ReisCraft, com preços do Vault e confirmação configurável para destinos gratuitos. O modo padrão do Armageddon permanece ativo com `rtp-menu.enabled: false`. [#21](https://github.com/ArmaRealms/ArmaWild/issues/21)
 - Aliases configuráveis em `config.yml` por perfil `rtpSettings`, disponíveis como comandos diretos (`/minerar`) e subcomandos (`/rtp minerar` e `/wild minerar`). Mantêm permissões e confirmação paga do perfil original; nomes inválidos ou reservados são ignorados. Conflitos com comandos raiz registrados previamente são substituídos sem remover outros aliases do comando anterior. (Este PR)
 - Comandos nativos pela **Paper Command API / Brigadier**, com registro em `LifecycleEvents.COMMANDS` para `/rtp`, `/wild`, `/forcertp` e `/rtp-admin`. Inclui sugestões de perfis, jogadores e mundos. [#14](https://github.com/ArmaRealms/ArmaWild/pull/14)
 - Atalhos gerados dos arquivos `rtpSettings/*.yml` com `command-enabled: true`: por exemplo, `end.yml` permite `/end`, além de `/rtp end`. Atalhos respeitam `jakesrtp.use` e permissões explícitas do perfil, sem exigir `jakesrtp.usebyname`; a forma `/rtp <perfil>` continua exigindo essa permissão. [#14](https://github.com/ArmaRealms/ArmaWild/pull/14)
@@ -20,6 +21,7 @@ Este histórico parte da versão **0.15.0**. As seções com data correspondem a
 - Simplificada a mensagem padrão do diálogo para **`Deseja teleportar pro <profile> por <value>?`** em português; `<value>` usa a formatação da economia. O placeholder anterior `<cost>` continua reconhecido em mensagens personalizadas. (Este PR)
 
 ### Corrigido
+- RTP: consulta o provedor Vault registrado, cancela warmups no reload, debita antes do teleporte e estorna falhas; cooldown somente após sucesso.
 - Os perfis de RTP no primeiro login e após a morte só são validados quando a opção correspondente está ativada. Uma referência a um perfil ausente em uma opção desativada deixa de interromper a inicialização e o `/rtp-admin reload`.
 - `/forcertp <jogador>` volta a funcionar com apenas o nome do jogador e usa o perfil de maior prioridade aplicável ao mundo atual do alvo. As opções `-c <perfil>` e `-w <mundo>` continuam disponíveis.
 - Corrigidos os testes de confirmação de RTP para verificar a requisição do diálogo sem depender de mock estático da fábrica do Paper. O diálogo exibido aos jogadores permanece inalterado. (Este PR)

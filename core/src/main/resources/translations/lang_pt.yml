@@ -35,6 +35,9 @@ teleporting-in-x-seconds: 'Teleportando em <seconds> segundos...'
 moved-during-warmup: 'Você se moveu. RTP cancelado.'
 rtp-called-while-in-warmup: 'Você já está aguardando um RTP!'
 
+rtp-menu-empty: 'Nenhum destino de RTP disponível.'
+rtp-menu-free: 'Grátis'
+
 # <cost>: custo formatado pela economia; <balance>: saldo do jogador.
 not-enough-money: 'Você não tem saldo suficiente. Custo: <cost>. Saldo: <balance>.'
 # <cost>: custo; <profile>: perfil; <command>: comando completo de confirmação.
@@ -53,6 +56,9 @@ confirm-rtp-dialog-cancel: '<red>Cancelar</red>'
 you-were-charged-x: 'Foram cobrados <amount>. Seu saldo agora é <balance>.'
 # <error>: descrição do erro retornado pelo sistema de economia.
 economy-error: 'Ocorreu um erro no sistema de economia: <error>'
+rtp-economy-unavailable: 'A economia está indisponível ou foi alterada. Tente novamente mais tarde.'
+rtp-refund-failed: 'Não foi possível estornar o valor do RTP. Contate a equipe do servidor.'
+rtp-failed: 'Não foi possível realizar o teleporte.'
 # <profile>: perfil cujo tempo de espera terminou.
 cooldown-over: 'Você já pode usar o RTP do perfil "<profile>" novamente.'
 

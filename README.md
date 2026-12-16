@@ -72,6 +72,8 @@ I explain how the config works, and how to do multiple configs.
 settings)  
 `/rtp-admin reload` will reload the config from the file (assuming you have permission)
 
+`/rtp` can also open the [optional destination menu for ReisCraft](doc/config.md#rtp-menu). Armageddon keeps the default current-world behavior.
+
 Go [here](doc/commands.md) for a more detailed explination.
 
 ## Permissions

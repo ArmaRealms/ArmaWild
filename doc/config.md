@@ -6,6 +6,74 @@ Go to the bottom of this page for the simplified config.
 
 ---
 
+### `rtp-menu`
+
+**Armageddon** uses the default below. Omitting the section has the same effect.
+Bare `/rtp` chooses the highest-priority eligible profile for the current world.
+Paid teleports keep their existing confirmation dialog.
+
+```yaml
+rtp-menu:
+  enabled: false
+  title: '<dark_gray>Selecione um mundo'
+  confirm-free-teleports: true
+```
+
+**ReisCraft** enables the native Paper selector in `config.yml` with the following settings.
+
+```yaml
+rtp-menu:
+  enabled: true
+  title: '<dark_gray>Selecione um mundo'
+  confirm-free-teleports: true
+```
+
+Grant players **both** `jakesrtp.use` and `jakesrtp.usebyname`. Selecting a destination
+is equivalent to choosing a named profile. The menu only lists enabled profiles with
+`command-enabled: true`. A profile with `require-explicit-permission: true` also requires
+`jakesrtp.use.<profile>`, such as `jakesrtp.use.mina` for the example below.
+
+Create one file per profile under `plugins/JakesRTP/rtpSettings/`. For example,
+`mina.yml` can inherit the bundled `default-settings.yml` if both profiles are enabled.
+
+```yaml
+enabled: true
+load-from: default-settings
+command-enabled: true
+require-explicit-permission: true
+display-name: 'Mineração'
+landing-world: 'world_nether'
+call-from-worlds: ['world', 'world_nether']
+distribution: 'world-border'
+cost: 25.0
+```
+
+Each profile has one button and one `landing-world`. Multiple `call-from-worlds`
+affect current-world lookup only, just like `/rtp <profile>`. The menu title accepts
+MiniMessage. The button and confirmation use the literal `display-name`, falling back
+to the file name without `.yml`. The file name remains the command and permission ID.
+Vault formats positive costs. Without a usable economy provider, the menu hides paid
+profiles and blocks pending paid requests. A zero cost displays **Grátis** with
+`language: 'pt'` in `language-settings.yml` (**Free** in English). The message keys are
+`rtp-menu-free` and `rtp-menu-empty`.
+
+Selection opens a confirmation dialog. Setting `confirm-free-teleports: false` skips
+this step only for free destinations. Cancel or Escape closes either screen without
+starting warmup, cooldown or payment. Both clicks check the player's permissions and
+resolve the current profile again. Confirmation also checks cooldown, warmup and
+balance. A price increase requires fresh consent. A lower price applies immediately.
+
+Use `/rtp-admin reload` to refresh profiles and menu settings. Reopen `/rtp` to see the
+updated list. Disabling the menu invalidates its pending callbacks. Reload cancels scheduled warmups;
+teleports already in progress finish using the accepted price and provider. Paid menu destinations
+use the current Vault registration, including providers registered after profile load. A changed
+provider requires fresh consent or a new request if warmup already started. Payment must
+succeed before teleport starts; failed teleports are refunded and do not consume cooldown. Changes to shortcut
+registration still require a restart. The menu leaves `/wild`, `/rtp <profile>`, explicit
+confirmation commands, shortcuts, `/forcertp`, join/death teleports and the API unchanged.
+
+---
+
 ### `aliases`
 
 Configure extra command labels for profiles defined by `rtpSettings/<name>.yml`:
@@ -37,7 +105,7 @@ Changes to aliases require a **server restart**, not just `/rtp-admin reload`.
 ### `rtp-confirmation`
 
 RTP commands with an active economy provider and a positive profile `cost` require an explicit confirmation.
-Free RTP commands continue normally. No warmup, cooldown or charge starts when showing the prompt.
+Outside the optional menu, free RTP commands continue normally. No warmup, cooldown or charge starts when showing the prompt.
 
 ```yaml
 rtp-confirmation:
@@ -52,8 +120,8 @@ Confirmation is explicit in the command; it does not require a previous pending 
 Permissions, current profile, balance, cooldown and warmup checks are evaluated again when confirming.
 
 Paid RTP requests without `confirm` show a **native confirmation dialog** with the
-selected profile and formatted cost. The Confirm button executes the same command with
-`confirm`; the Cancel button and Escape close it without running any command. No money,
+selected profile and formatted cost. The Confirm button revalidates the request through
+a callback. The Cancel button and Escape close it without running any command. No money,
 cooldown or warmup is consumed when merely showing the dialog.
 
 Override its MiniMessage strings in `language-settings.yml`:

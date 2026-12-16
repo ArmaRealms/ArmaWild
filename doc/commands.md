@@ -12,12 +12,16 @@ Permission: `jakesrtp.use` defaults to: `all`
 
 **Extended usages...**
 
+With the [ReisCraft destination menu](config.md#rtp-menu) enabled, only bare `/rtp`
+opens the selector. It requires both `jakesrtp.use` and `jakesrtp.usebyname`.
+`/wild` keeps the current-world behavior.
+
 `/rtp <profile>` requires the extra permission `jakesrtp.usebyname`.
 This selects an RTP settings profile by name.
 
 Paid RTPs show a native Paper confirmation dialog with the profile, price and
-**Confirm** / **Cancel** buttons before starting. Confirm reruns the equivalent
-`/rtp confirm` or `/rtp <profile> confirm` command and rechecks permissions,
+**Confirm** / **Cancel** buttons before starting. Confirm resolves the current profile
+through a callback and rechecks permissions,
 cooldown and balance. Cancel (or Escape) closes the dialog without teleporting
 or charging. Explicit confirmation commands skip the dialog. The word `confirm` is configurable through `rtp-confirmation.subcommand`
 in `config.yml`. `/wild` supports the same syntax. Confirmation alone does not require `jakesrtp.usebyname`.
